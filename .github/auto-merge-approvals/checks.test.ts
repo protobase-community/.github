@@ -78,4 +78,13 @@ describe('checksState', () => {
     expect(checksState(runs, [], [], own).state).toBe('green')
     expect(checksState([run({ conclusion: 'action_required' })], [], [], own).state).toBe('red')
   })
+
+  it('leaves out a run that failed at startup when the workflow ran for another event', () => {
+    const runs = [
+      run({ event: 'pull_request_review', check_suite_id: 12 }),
+      run({ event: 'pull_request_target', conclusion: 'startup_failure', check_suite_id: 11 }),
+    ]
+    expect(checksState(runs, [check({ check_suite: { id: 12 } })], [], own).state).toBe('green')
+    expect(checksState([run({ conclusion: 'startup_failure' })], [], [], own)).toEqual({ state: 'red', names: ['ci'] })
+  })
 })

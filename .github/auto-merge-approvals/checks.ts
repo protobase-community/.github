@@ -18,9 +18,10 @@ export const reviewBotFinished = (checkRuns: CheckRun[], botApprovedHead: boolea
   )
 
 const passed = new Set(['success', 'skipped', 'neutral'])
+const neverRan = new Set(['action_required', 'startup_failure'])
 
 // The newest run of each workflow for each event, from runs listed newest first, as GitHub lists them. A run that waits
-// for approval never ran, so it is left out when the same workflow has a run for another event.
+// for approval or failed at startup never ran, so it is left out when the same workflow has a run for another event.
 function latestRuns(runs: WorkflowRun[]) {
   const seen = new Set<string>()
   const latest = runs.filter((run) => {
@@ -29,8 +30,8 @@ function latestRuns(runs: WorkflowRun[]) {
     seen.add(key)
     return true
   })
-  const ran = new Set(latest.filter((run) => run.conclusion !== 'action_required').map((run) => run.workflow_id))
-  return latest.filter((run) => run.conclusion !== 'action_required' || !ran.has(run.workflow_id))
+  const ran = new Set(latest.filter((run) => !neverRan.has(run.conclusion ?? '')).map((run) => run.workflow_id))
+  return latest.filter((run) => !neverRan.has(run.conclusion ?? '') || !ran.has(run.workflow_id))
 }
 
 // Workflow runs count as well as check runs, because a queued run has no check runs yet. A head with nothing on it yet
