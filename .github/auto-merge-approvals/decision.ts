@@ -91,12 +91,6 @@ const approvers = (reviews: Review[], head: string) =>
 export const botApprovedHead = (reviews: Review[], head: string) =>
   onHead(reviews, head).some((review) => review.user?.login === reviewBot && review.state === 'APPROVED')
 
-// Anyone but the author can comment `@coderabbitai approve` or `resolve`, and the bot then approves without a finished
-// review and over its own findings. So its approval counts only with its check on the head finished and no change
-// request of its own on that head; lifting one of those takes another approval.
-const botRequestedChanges = (reviews: Review[], head: string) =>
-  onHead(reviews, head).some((review) => review.user?.login === reviewBot && review.state === 'CHANGES_REQUESTED')
-
 // The follow-up check's clean verdict of the head stands in for an approval only on a pull request from a branch of
 // this repository by an author with write access, as the author writes everything the check reads. pullRefusal already
 // turns away forks; the check itself skips the others, and a comment that says it ran anyway does not count.
@@ -117,15 +111,14 @@ export function refusal({ repository, pull, timeline, reviews, files, roles, fol
   if (requesters.length > 0) return `changes are requested by ${requesters.join(', ')}`
 
   const approved = approvers(reviews, head)
-  const botRequested = botRequestedChanges(reviews, head)
-  const botCounts = reviewBotFinished && !botRequested
-  const reviewed = approved.some((login) => login !== reviewBot || botCounts)
+  // A comment `@coderabbitai approve` makes the bot approve without a finished review, so its approval counts only with
+  // its check on the head finished. An approval after its own change request on the head counts: it takes back that
+  // change request, and only organization members can talk to the bot.
+  const reviewed = approved.some((login) => login !== reviewBot || reviewBotFinished)
   const labelled = labelledAt(timeline)
   const followedUp =
     followUpCleanAt !== null && labelled !== null && followUpCleanAt > labelled && followUpCounts(pull, repository, roles)
   if (!reviewed && !followedUp) {
-    if (approved.includes(reviewBot) && botRequested)
-      return `${reviewBot} approved ${head.slice(0, 7)} after its own change request on it, so it needs another approval or that change request dismissed`
     return `no approval of ${head.slice(0, 7)} counts: it has none, or only one from ${reviewBot} with its check on it unfinished`
   }
 

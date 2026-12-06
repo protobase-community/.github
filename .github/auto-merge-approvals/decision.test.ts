@@ -50,9 +50,9 @@ describe('refusal', () => {
     expect(decide({ reviews: [review({ submitted_at: beforeLabel })], reviewBotFinished: false })).toContain('no approval of')
   })
 
-  it('refuses the review bot approving before the label over its own change request on the head', () => {
+  it('merges on the review bot approving before the label after its own change request on the head', () => {
     const reviews = [review({ state: 'CHANGES_REQUESTED', submitted_at: beforeLabel }), review({ submitted_at: beforeLabel })]
-    expect(decide({ reviews })).toContain('after its own change request')
+    expect(decide({ reviews })).toBeNull()
   })
 
   it('merges on an approval of the head from any account, before, in the same second as or after the label', () => {
@@ -168,11 +168,15 @@ describe('refusal', () => {
     expect(decide({ reviewBotFinished: false })).toContain('no approval of')
   })
 
-  it('refuses the bot approving over its own change request on the head, as its approve command can', () => {
-    expect(decide({ reviews: [review({ state: 'CHANGES_REQUESTED' }), review()] })).toContain('after its own change request')
+  it('merges on the bot approving after its own change request on the head', () => {
+    expect(decide({ reviews: [review({ state: 'CHANGES_REQUESTED' }), review()] })).toBeNull()
   })
 
-  it('names the change request it approved after, on the real reviews and timeline of a pull request', () => {
+  it('refuses the bot approving after its own change request while its check on the head has not finished', () => {
+    expect(decide({ reviews: [review({ state: 'CHANGES_REQUESTED' }), review()], reviewBotFinished: false })).toContain('no approval of')
+  })
+
+  it('merges on the bot approving after its own change request, on the real reviews and timeline of a pull request', () => {
     // PrototeamHQ/protobase#411's reviews and its approval label, cut to the fields the decision reads.
     const sha = '40103bee'.padEnd(40, '0')
     const at = (login: string, state: string, submitted_at: string) => ({ user: { login }, state, commit_id: sha, submitted_at })
@@ -190,9 +194,20 @@ describe('refusal', () => {
       { event: 'reviewed' },
     ]
     const real = { pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews, timeline, roles: { mitchellderijcke: 'admin' } }
-    expect(decide(real)).toBe('coderabbitai[bot] approved 40103be after its own change request on it, so it needs another approval or that change request dismissed')
-    const dismissed = reviews.map((item) => (item.state === 'CHANGES_REQUESTED' ? { ...item, state: 'DISMISSED' } : item))
-    expect(decide({ ...real, reviews: dismissed })).toBeNull()
+    expect(decide(real)).toBeNull()
+  })
+
+  it('merges on the bot approving after its own change request and a reply, on the real reviews of a pull request', () => {
+    // protobase-community/erp#64's reviews, cut to the fields the decision reads.
+    const sha = 'c8bd54a'.padEnd(40, '0')
+    const at = (login: string, state: string, submitted_at: string) => ({ user: { login }, state, commit_id: sha, submitted_at })
+    const reviews = [
+      at('coderabbitai[bot]', 'CHANGES_REQUESTED', '2026-12-06T05:03:53Z'),
+      at('mitchellderijcke', 'COMMENTED', '2026-12-06T05:04:50Z'),
+      at('coderabbitai[bot]', 'COMMENTED', '2026-12-06T05:05:47Z'),
+      at('coderabbitai[bot]', 'APPROVED', '2026-12-06T05:05:53Z'),
+    ]
+    expect(decide({ pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews })).toBeNull()
   })
 
   it('merges on the review bot approving the head before the label, on the real reviews and timeline of a pull request', () => {
