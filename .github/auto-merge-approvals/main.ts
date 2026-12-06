@@ -5,7 +5,7 @@
 //   DEFAULT_BRANCH=main DISPATCH_AFTER_MERGE='release.yml docs.yml' bun .github/auto-merge-approvals/main.ts
 import { readFileSync } from 'node:fs'
 import { checksState, reviewBotFinished } from './checks'
-import { botApprovedHead, pullRefusal, refusal, speakersSinceBotChangeRequest, workflowRefusal } from './decision'
+import { botApprovedHead, pullRefusal, refusal, workflowRefusal } from './decision'
 import { cleanFollowUpAt } from './follow-up'
 import { gitHub } from './github'
 import { land } from './land'
@@ -44,23 +44,18 @@ async function whyNot(pull: Awaited<ReturnType<typeof github.pullRequest>>) {
   const refused = pullRefusal(pull, repository)
   if (refused) return refused
 
-  const [timeline, reviews, files, comments, codeComments, head] = await Promise.all([
+  const [timeline, reviews, files, comments, head] = await Promise.all([
     github.timeline(pull.number),
     github.reviews(pull.number),
     github.files(pull.number),
     github.comments(pull.number),
-    github.reviewComments(pull.number),
     checksOf(pull.head.sha),
   ])
-  // The author's access decides whether the follow-up check's verdict counts, and that of everyone who spoke since the
-  // review bot's change request on the head whether its approval counts.
-  const posted = [...comments, ...codeComments]
-  const speakers = speakersSinceBotChangeRequest(reviews, posted, pull.head.sha).flatMap((login) => (login === undefined ? [] : [login]))
-  const logins = [...new Set([...(pull.user ? [pull.user.login] : []), ...speakers])]
-  const roles = Object.fromEntries(await Promise.all(logins.map(async (login) => [login, await github.role(login)] as const)))
+  // The author's access decides whether the follow-up check's verdict counts.
+  const roles: Record<string, string> = pull.user ? { [pull.user.login]: await github.role(pull.user.login) } : {}
   const followUpCleanAt = cleanFollowUpAt(comments, pull.head.sha)
   const botFinished = reviewBotFinished(head.checkRuns, botApprovedHead(reviews, pull.head.sha))
-  return refusal({ repository, pull, timeline, reviews, files, comments: posted, roles, followUpCleanAt, checks: head.checks, reviewBotFinished: botFinished })
+  return refusal({ repository, pull, timeline, reviews, files, roles, followUpCleanAt, checks: head.checks, reviewBotFinished: botFinished })
 }
 
 for (const number of await pullNumbers()) {
