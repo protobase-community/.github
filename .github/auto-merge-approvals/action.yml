@@ -1,5 +1,7 @@
 # Merges the pull requests a workflow event is about with the auto-merge-approvals label once an approval of the head
-# stands, before or after the label, and every other check on the head passed (decision.ts holds the rules). The
+# stands, before or after the label, and every other check on the head passed (decision.ts holds the rules). CodeRabbit's
+# approval counts once its own check on the head finished, and after a change request of its own on the head only when
+# everyone who commented or reviewed since has write access. The
 # reusable workflow .github/workflows/auto-merge-approvals.yml runs it; it is an action rather than a step of that
 # workflow so the runner fetches these scripts from this repository, while a called workflow's checkout fetches the
 # caller's.

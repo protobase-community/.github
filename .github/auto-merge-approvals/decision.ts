@@ -23,6 +23,8 @@ export type PullFile = { filename: string; previous_filename?: string }
 // Listed oldest first, as GitHub lists them. user is null for a deleted account.
 export type Review = { user: { login: string } | null; state: string; commit_id: string; submitted_at: string }
 export type TimelineEvent = { event: string; created_at?: string; label?: { name: string } }
+// A comment on the pull request or on its code. user is null for a deleted account.
+export type PostedComment = { user: { login: string } | null; updated_at: string }
 
 export type Decision = {
   repository: string
@@ -30,7 +32,10 @@ export type Decision = {
   timeline: TimelineEvent[]
   reviews: Review[]
   files: PullFile[]
-  // The author's login, with the role_name of GitHub's collaborator permission API.
+  // The comments on the pull request and on its code.
+  comments: PostedComment[]
+  // The author's login and those of speakersSinceBotChangeRequest, with the role_name of GitHub's collaborator
+  // permission API.
   roles: Record<string, string>
   // When the follow-up check last found the head clean (follow-up.ts), or null.
   followUpCleanAt: number | null
@@ -91,11 +96,33 @@ const approvers = (reviews: Review[], head: string) =>
 export const botApprovedHead = (reviews: Review[], head: string) =>
   onHead(reviews, head).some((review) => review.user?.login === reviewBot && review.state === 'APPROVED')
 
+// When the review bot first requested changes on the head, or null.
+function botChangeRequestAt(reviews: Review[], head: string) {
+  const asked = onHead(reviews, head).filter((review) => review.user?.login === reviewBot && review.state === 'CHANGES_REQUESTED')
+  return asked.length === 0 ? null : Date.parse(asked[0]!.submitted_at)
+}
+
+// Everyone but the review bot who reviewed or commented, or edited a comment, in or after the second of its first
+// change request on the head, with undefined for a deleted account. Reviews include those of any head.
+export function speakersSinceBotChangeRequest(reviews: Review[], comments: PostedComment[], head: string) {
+  const since = botChangeRequestAt(reviews, head)
+  if (since === null) return []
+  const spoken = [
+    ...reviews.map((review) => ({ user: review.user, at: review.submitted_at })),
+    ...comments.map((comment) => ({ user: comment.user, at: comment.updated_at })),
+  ]
+  const logins = spoken.filter((item) => item.user?.login !== reviewBot && Date.parse(item.at) >= since).map((item) => item.user?.login)
+  return [...new Set(logins)]
+}
+
 // Anyone but the author can comment `@coderabbitai approve` or `resolve`, and the bot then approves without a finished
-// review and over its own findings. So its approval counts only with its check on the head finished and no change
-// request of its own on that head; lifting one of those takes another approval.
-const botRequestedChanges = (reviews: Review[], head: string) =>
-  onHead(reviews, head).some((review) => review.user?.login === reviewBot && review.state === 'CHANGES_REQUESTED')
+// review and over its own findings. So its approval counts only with its check on the head finished and, after a change
+// request of its own on that head, only when everyone who spoke since has write access; anyone else's word takes
+// another approval or that change request dismissed.
+function botApprovalCounts(reviews: Review[], comments: PostedComment[], head: string, roles: Record<string, string>, finished: boolean) {
+  const outsiders = speakersSinceBotChangeRequest(reviews, comments, head).filter((login) => !writeRoles.has(roles[login ?? ''] ?? ''))
+  return { counts: finished && outsiders.length === 0, outsiders: outsiders.map((login) => login ?? 'a deleted account') }
+}
 
 // The follow-up check's clean verdict of the head stands in for an approval only on a pull request from a branch of
 // this repository by an author with write access, as the author writes everything the check reads. pullRefusal already
@@ -108,7 +135,7 @@ function followUpCounts(pull: PullRequest, repository: string, roles: Record<str
 // account and whenever it came, as the label is the opt-in, only accounts with triage access can add it, and the head is
 // what was approved. The follow-up check's verdict must come after the label. Timestamps have whole seconds, and one in
 // the same second as the label does not count, as it cannot be shown to have come after it.
-export function refusal({ repository, pull, timeline, reviews, files, roles, followUpCleanAt, checks, reviewBotFinished }: Decision) {
+export function refusal({ repository, pull, timeline, reviews, files, comments, roles, followUpCleanAt, checks, reviewBotFinished }: Decision) {
   const refused = pullRefusal(pull, repository) ?? workflowChangeRefusal(pull, files)
   if (refused) return refused
 
@@ -117,15 +144,14 @@ export function refusal({ repository, pull, timeline, reviews, files, roles, fol
   if (requesters.length > 0) return `changes are requested by ${requesters.join(', ')}`
 
   const approved = approvers(reviews, head)
-  const botRequested = botRequestedChanges(reviews, head)
-  const botCounts = reviewBotFinished && !botRequested
-  const reviewed = approved.some((login) => login !== reviewBot || botCounts)
+  const bot = botApprovalCounts(reviews, comments, head, roles, reviewBotFinished)
+  const reviewed = approved.some((login) => login !== reviewBot || bot.counts)
   const labelled = labelledAt(timeline)
   const followedUp =
     followUpCleanAt !== null && labelled !== null && followUpCleanAt > labelled && followUpCounts(pull, repository, roles)
   if (!reviewed && !followedUp) {
-    if (approved.includes(reviewBot) && botRequested)
-      return `${reviewBot} approved ${head.slice(0, 7)} after its own change request on it, so it needs another approval or that change request dismissed`
+    if (approved.includes(reviewBot) && bot.outsiders.length > 0)
+      return `${reviewBot} approved ${head.slice(0, 7)} after its own change request on it, and ${bot.outsiders.join(', ')} without write access spoke since, so it needs another approval or that change request dismissed`
     return `no approval of ${head.slice(0, 7)} counts: it has none, or only one from ${reviewBot} with its check on it unfinished`
   }
 

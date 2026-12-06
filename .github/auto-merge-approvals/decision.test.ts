@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checksState } from './checks'
-import { botApprovedHead, refusal, workflowRefusal, type Decision, type PullRequest, type Review } from './decision'
+import { botApprovedHead, refusal, speakersSinceBotChangeRequest, workflowRefusal, type Decision, type PostedComment, type PullRequest, type Review } from './decision'
 import { cleanFollowUpAt } from './follow-up'
 
 const repository = 'owner/repo'
@@ -28,8 +28,9 @@ const review = (over: Partial<Review> & { login?: string } = {}): Review => ({
   submitted_at: afterLabel,
   ...over,
 })
+const comment = (login: string, updated_at = afterLabel): PostedComment => ({ user: { login }, updated_at })
 const decide = (over: Partial<Decision> = {}) =>
-  refusal({ repository, pull, timeline: [labelled], reviews: [review()], files: [{ filename: 'src/index.ts' }], roles: {}, followUpCleanAt: null, checks: { state: 'green', names: [] }, reviewBotFinished: true, ...over })
+  refusal({ repository, pull, timeline: [labelled], reviews: [review()], files: [{ filename: 'src/index.ts' }], comments: [], roles: {}, followUpCleanAt: null, checks: { state: 'green', names: [] }, reviewBotFinished: true, ...over })
 
 describe('refusal', () => {
   it('merges on an approval from the review bot', () => {
@@ -50,9 +51,9 @@ describe('refusal', () => {
     expect(decide({ reviews: [review({ submitted_at: beforeLabel })], reviewBotFinished: false })).toContain('no approval of')
   })
 
-  it('refuses the review bot approving before the label over its own change request on the head', () => {
+  it('refuses the review bot approving before the label over its own change request on the head after an outside comment', () => {
     const reviews = [review({ state: 'CHANGES_REQUESTED', submitted_at: beforeLabel }), review({ submitted_at: beforeLabel })]
-    expect(decide({ reviews })).toContain('after its own change request')
+    expect(decide({ reviews, comments: [comment('passer-by', beforeLabel)] })).toContain('after its own change request')
   })
 
   it('merges on an approval of the head from any account, before, in the same second as or after the label', () => {
@@ -168,8 +169,43 @@ describe('refusal', () => {
     expect(decide({ reviewBotFinished: false })).toContain('no approval of')
   })
 
-  it('refuses the bot approving over its own change request on the head, as its approve command can', () => {
-    expect(decide({ reviews: [review({ state: 'CHANGES_REQUESTED' }), review()] })).toContain('after its own change request')
+  describe('the review bot approving after its own change request on the head', () => {
+    const asked = review({ state: 'CHANGES_REQUESTED', submitted_at: labelAt })
+    const reviews = [asked, review()]
+    const refused = `coderabbitai[bot] approved ${head.slice(0, 7)} after its own change request on it, and passer-by without write access spoke since, so it needs another approval or that change request dismissed`
+
+    it('merges when no one else spoke since', () => {
+      expect(decide({ reviews })).toBeNull()
+    })
+
+    it.each(['write', 'maintain', 'admin'])('merges when only accounts with %s access commented or reviewed since', (role) => {
+      const spoken = [asked, review({ login: 'person', state: 'COMMENTED' }), review()]
+      expect(decide({ reviews: spoken, comments: [comment('person')], roles: { person: role } })).toBeNull()
+    })
+
+    it.each(['read', 'triage', ''])('refuses a comment since from an account with role "%s", as its approve command can', (role) => {
+      expect(decide({ reviews, comments: [comment('passer-by')], roles: { 'passer-by': role } })).toBe(refused)
+    })
+
+    it('refuses a review since from an account without write access', () => {
+      expect(decide({ reviews: [asked, review({ login: 'passer-by', state: 'COMMENTED' }), review()] })).toBe(refused)
+    })
+
+    it('refuses a comment since from a deleted account', () => {
+      expect(decide({ reviews, comments: [{ user: null, updated_at: afterLabel }] })).toContain('a deleted account without write access')
+    })
+
+    it('refuses an outside comment in the same second as the change request', () => {
+      expect(decide({ reviews, comments: [comment('passer-by', labelAt)] })).toBe(refused)
+    })
+
+    it('merges over an outside comment from before the change request', () => {
+      expect(decide({ reviews, comments: [comment('passer-by', beforeLabel)] })).toBeNull()
+    })
+
+    it('still needs its check on the head finished', () => {
+      expect(decide({ reviews, reviewBotFinished: false })).toContain('no approval of')
+    })
   })
 
   it('names the change request it approved after, on the real reviews and timeline of a pull request', () => {
@@ -189,10 +225,31 @@ describe('refusal', () => {
       { event: 'commented', created_at: '2026-11-16T17:48:41Z' },
       { event: 'reviewed' },
     ]
-    const real = { pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews, timeline, roles: { mitchellderijcke: 'admin' } }
-    expect(decide(real)).toBe('coderabbitai[bot] approved 40103be after its own change request on it, so it needs another approval or that change request dismissed')
+    const real = { pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews, timeline, roles: { mitchellderijcke: 'read' } }
+    expect(decide(real)).toBe('coderabbitai[bot] approved 40103be after its own change request on it, and mitchellderijcke without write access spoke since, so it needs another approval or that change request dismissed')
     const dismissed = reviews.map((item) => (item.state === 'CHANGES_REQUESTED' ? { ...item, state: 'DISMISSED' } : item))
     expect(decide({ ...real, reviews: dismissed })).toBeNull()
+    expect(decide({ ...real, roles: { mitchellderijcke: 'admin' } })).toBeNull()
+  })
+
+  it('merges on the review bot approving after its own change request and a maintainer reply, on the real reviews and comments of a pull request', () => {
+    // protobase-community/erp#64's reviews and comments, cut to the fields the decision reads.
+    const sha = 'c8bd54a'.padEnd(40, '0')
+    const at = (login: string, state: string, submitted_at: string) => ({ user: { login }, state, commit_id: sha, submitted_at })
+    const reviews = [
+      at('coderabbitai[bot]', 'CHANGES_REQUESTED', '2026-12-06T05:03:53Z'),
+      at('mitchellderijcke', 'COMMENTED', '2026-12-06T05:04:50Z'),
+      at('coderabbitai[bot]', 'COMMENTED', '2026-12-06T05:05:47Z'),
+      at('coderabbitai[bot]', 'APPROVED', '2026-12-06T05:05:53Z'),
+    ]
+    const comments = [
+      { user: { login: 'coderabbitai[bot]' }, updated_at: '2026-12-06T05:03:57Z' },
+      { user: { login: 'coderabbitai[bot]' }, updated_at: '2026-12-06T05:03:53Z' },
+      { user: { login: 'mitchellderijcke' }, updated_at: '2026-12-06T05:04:50Z' },
+      { user: { login: 'coderabbitai[bot]' }, updated_at: '2026-12-06T05:05:47Z' },
+    ]
+    const real = { pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews, comments, roles: { mitchellderijcke: 'admin' } }
+    expect(decide(real)).toBeNull()
   })
 
   it('merges on the review bot approving the head before the label, on the real reviews and timeline of a pull request', () => {
@@ -276,6 +333,21 @@ describe('refusal with the follow-up check', () => {
 
   it('refuses a clean follow-up while a change request on the head stands', () => {
     expect(decide({ ...author, reviews: [review({ state: 'CHANGES_REQUESTED' })], followUpCleanAt: clean })).toContain('changes are requested')
+  })
+})
+
+describe('speakersSinceBotChangeRequest', () => {
+  const asked = review({ state: 'CHANGES_REQUESTED', submitted_at: labelAt })
+
+  it('names no one without a change request of the review bot on the head', () => {
+    expect(speakersSinceBotChangeRequest([review({ login: 'person' })], [comment('person')], head)).toEqual([])
+    expect(speakersSinceBotChangeRequest([{ ...asked, commit_id: older }], [comment('person')], head)).toEqual([])
+  })
+
+  it('names each other account once that reviewed or commented since its first change request, on any head', () => {
+    const reviews = [asked, review({ login: 'reviewer', state: 'COMMENTED', commit_id: older }), review({ state: 'CHANGES_REQUESTED' }), review()]
+    const comments = [comment('person'), comment('person'), comment('early', beforeLabel), comment('coderabbitai[bot]'), { user: null, updated_at: afterLabel }]
+    expect(speakersSinceBotChangeRequest(reviews, comments, head)).toEqual(['reviewer', 'person', undefined])
   })
 })
 
