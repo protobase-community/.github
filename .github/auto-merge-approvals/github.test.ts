@@ -39,9 +39,9 @@ describe('a server error', () => {
     vi.useFakeTimers()
     const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 502 })).mockResolvedValueOnce(Response.json([]))
     vi.stubGlobal('fetch', fetch)
-    const timeline = gitHub('token', 'owner/repo').timeline(7)
+    const reviews = gitHub('token', 'owner/repo').reviews(7)
     await vi.advanceTimersByTimeAsync(retryPauseMs)
-    await expect(timeline).resolves.toEqual([])
+    await expect(reviews).resolves.toEqual([])
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
@@ -49,8 +49,8 @@ describe('a server error', () => {
     vi.useFakeTimers()
     const fetch = answer(503)
     vi.stubGlobal('fetch', fetch)
-    const timeline = gitHub('token', 'owner/repo').timeline(7)
-    const failed = expect(timeline).rejects.toThrow('GitHub answered 503 for GET /repos/owner/repo/issues/7/timeline?per_page=100&page=1')
+    const reviews = gitHub('token', 'owner/repo').reviews(7)
+    const failed = expect(reviews).rejects.toThrow('GitHub answered 503 for GET /repos/owner/repo/pulls/7/reviews?per_page=100&page=1')
     await vi.advanceTimersByTimeAsync(getRetries * retryPauseMs)
     await failed
     expect(fetch).toHaveBeenCalledTimes(1 + getRetries)
@@ -66,7 +66,7 @@ describe('a server error', () => {
   it('does not ask again on a client error', async () => {
     const fetch = answer(404)
     vi.stubGlobal('fetch', fetch)
-    await expect(gitHub('token', 'owner/repo').role('someone')).resolves.toBe('')
+    await expect(gitHub('token', 'owner/repo').reviews(7)).rejects.toThrow('GitHub answered 404')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
