@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { checksState } from './checks'
 import { botApprovedHead, refusal, workflowRefusal, type Decision, type PullRequest, type Review } from './decision'
-import { cleanFollowUpAt } from './follow-up'
 
 const repository = 'owner/repo'
 const head = 'a'.repeat(40)
 const older = 'b'.repeat(40)
-const labelAt = '2026-11-06T10:00:00Z'
 const afterLabel = '2026-11-06T11:00:00Z'
 const beforeLabel = '2026-11-06T09:00:00Z'
 
@@ -20,7 +18,6 @@ const pull: PullRequest = {
   base: { ref: 'main' },
   changed_files: 1,
 }
-const labelled = { event: 'labeled', created_at: labelAt, label: { name: 'auto-merge-approvals' } }
 const review = (over: Partial<Review> & { login?: string } = {}): Review => ({
   user: { login: over.login ?? 'coderabbitai[bot]' },
   state: 'APPROVED',
@@ -29,21 +26,15 @@ const review = (over: Partial<Review> & { login?: string } = {}): Review => ({
   ...over,
 })
 const decide = (over: Partial<Decision> = {}) =>
-  refusal({ repository, pull, timeline: [labelled], reviews: [review()], files: [{ filename: 'src/index.ts' }], roles: {}, followUpCleanAt: null, checks: { state: 'green', names: [] }, reviewBotFinished: true, ...over })
+  refusal({ repository, pull, reviews: [review()], files: [{ filename: 'src/index.ts' }], checks: { state: 'green', names: [] }, reviewBotFinished: true, ...over })
 
 describe('refusal', () => {
   it('merges on an approval from the review bot', () => {
     expect(decide()).toBeNull()
   })
 
-  it.each(['write', 'maintain', 'admin'])('merges on an approval from an account with %s access', (role) => {
-    expect(decide({ reviews: [review({ login: 'person' })], roles: { person: role } })).toBeNull()
-  })
-
   it('merges on an approval of the head from the review bot that came before the label', () => {
     expect(decide({ reviews: [review({ submitted_at: beforeLabel })] })).toBeNull()
-    expect(decide({ reviews: [review({ submitted_at: labelAt })] })).toBeNull()
-    expect(decide({ timeline: [] })).toBeNull()
   })
 
   it('refuses the review bot approving before the label while its check on the head has not finished', () => {
@@ -55,14 +46,8 @@ describe('refusal', () => {
     expect(decide({ reviews })).toBeNull()
   })
 
-  it('merges on an approval of the head from any account, before, in the same second as or after the label', () => {
-    for (const submitted_at of [beforeLabel, labelAt, afterLabel])
-      expect(decide({ reviews: [review({ login: 'person', submitted_at })] })).toBeNull()
-    expect(decide({ timeline: [], reviews: [review({ login: 'person' })] })).toBeNull()
-  })
-
-  it.each(['read', 'triage', ''])('merges on an approval from an account with role "%s"', (role) => {
-    expect(decide({ reviews: [review({ login: 'person' })], roles: { person: role } })).toBeNull()
+  it('merges on an approval of the head from any account, before or after the label', () => {
+    for (const submitted_at of [beforeLabel, afterLabel]) expect(decide({ reviews: [review({ login: 'person', submitted_at })] })).toBeNull()
   })
 
   it('merges on an approval of the head from the review app, which holds no role', () => {
@@ -118,7 +103,7 @@ describe('refusal', () => {
     expect(decide({ pull: { ...pull, labels: [...pull.labels, { name: 'do-not-merge' }] } })).toContain('do-not-merge')
   })
 
-  it('refuses without the label, though its event is on the timeline', () => {
+  it('refuses without the label', () => {
     expect(decide({ pull: { ...pull, labels: [] } })).toContain('no auto-merge-approvals label')
   })
 
@@ -156,7 +141,7 @@ describe('refusal', () => {
 
   it('merges once that account approves or the change request is dismissed', () => {
     const asked = review({ login: 'person', state: 'CHANGES_REQUESTED' })
-    expect(decide({ reviews: [review(), asked, review({ login: 'person' })], roles: { person: 'read' } })).toBeNull()
+    expect(decide({ reviews: [review(), asked, review({ login: 'person' })] })).toBeNull()
     expect(decide({ reviews: [review(), review({ login: 'person', state: 'DISMISSED' })] })).toBeNull()
   })
 
@@ -176,8 +161,8 @@ describe('refusal', () => {
     expect(decide({ reviews: [review({ state: 'CHANGES_REQUESTED' }), review()], reviewBotFinished: false })).toContain('no approval of')
   })
 
-  it('merges on the bot approving after its own change request, on the real reviews and timeline of a pull request', () => {
-    // PrototeamHQ/protobase#411's reviews and its approval label, cut to the fields the decision reads.
+  it('merges on the bot approving after its own change request, on the real reviews of a pull request', () => {
+    // PrototeamHQ/protobase#411's reviews, cut to the fields the decision reads.
     const sha = '40103bee'.padEnd(40, '0')
     const at = (login: string, state: string, submitted_at: string) => ({ user: { login }, state, commit_id: sha, submitted_at })
     const reviews = [
@@ -187,14 +172,7 @@ describe('refusal', () => {
       at('coderabbitai[bot]', 'COMMENTED', '2026-11-16T18:51:20Z'),
       at('coderabbitai[bot]', 'APPROVED', '2026-11-16T18:51:26Z'),
     ]
-    const timeline = [
-      { event: 'committed' },
-      { event: 'labeled', created_at: '2026-11-16T17:48:24Z', label: { name: 'auto-merge-approvals' } },
-      { event: 'commented', created_at: '2026-11-16T17:48:41Z' },
-      { event: 'reviewed' },
-    ]
-    const real = { pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews, timeline, roles: { mitchellderijcke: 'admin' } }
-    expect(decide(real)).toBeNull()
+    expect(decide({ pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews })).toBeNull()
   })
 
   it('merges on the bot approving after its own change request and a reply, on the real reviews of a pull request', () => {
@@ -210,13 +188,12 @@ describe('refusal', () => {
     expect(decide({ pull: { ...pull, user: { login: 'mitchellderijcke' }, head: { ...pull.head, sha } }, reviews })).toBeNull()
   })
 
-  it('merges on the review bot approving the head before the label, on the real reviews and timeline of a pull request', () => {
-    // PrototeamHQ/protobase#522's reviews and its approval label, cut to the fields the decision reads.
+  it('merges on the review bot approving the head before the label, on the real reviews of a pull request', () => {
+    // PrototeamHQ/protobase#522's reviews, labelled at 2026-11-22T10:11:03Z, cut to the fields the decision reads.
     const sha = '4725eb1a'.padEnd(40, '0')
     const at = (state: string, submitted_at: string) => ({ user: { login: 'coderabbitai[bot]' }, state, commit_id: sha, submitted_at })
     const reviews = [at('COMMENTED', '2026-11-22T10:10:26Z'), at('APPROVED', '2026-11-22T10:10:32Z')]
-    const timeline = [{ event: 'labeled', created_at: '2026-11-22T10:11:03Z', label: { name: 'auto-merge-approvals' } }]
-    expect(decide({ pull: { ...pull, head: { ...pull.head, sha } }, reviews, timeline })).toBeNull()
+    expect(decide({ pull: { ...pull, head: { ...pull.head, sha } }, reviews })).toBeNull()
   })
 
   it('takes another approval in those two cases', () => {
@@ -229,68 +206,6 @@ describe('refusal', () => {
     const passed = checksState([], [], [{ context: 'ci', state: 'success' }], 9)
     expect(decide({ checks: running })).toContain('still run: ci')
     expect(decide({ checks: passed })).toBeNull()
-  })
-})
-
-describe('refusal with the follow-up check', () => {
-  const author = { roles: { author: 'write' }, reviews: [] }
-  const clean = Date.parse(afterLabel)
-
-  it.each(['write', 'maintain', 'admin'])('merges on a clean follow-up of the head by an author with %s access', (role) => {
-    expect(decide({ ...author, roles: { author: role }, followUpCleanAt: clean })).toBeNull()
-  })
-
-  it('refuses without a clean follow-up of the head', () => {
-    expect(decide({ ...author, followUpCleanAt: null })).toContain('no approval of')
-  })
-
-  it('refuses a clean follow-up from before the label, or in the same second', () => {
-    expect(decide({ ...author, followUpCleanAt: Date.parse(beforeLabel) })).toContain('no approval of')
-    expect(decide({ ...author, followUpCleanAt: Date.parse(labelAt) })).toContain('no approval of')
-  })
-
-  it('refuses a clean follow-up from before the label was added again', () => {
-    const timeline = [
-      labelled,
-      { event: 'unlabeled', created_at: '2026-11-06T11:30:00Z', label: { name: 'auto-merge-approvals' } },
-      { event: 'labeled', created_at: '2026-11-06T12:00:00Z', label: { name: 'auto-merge-approvals' } },
-    ]
-    expect(decide({ ...author, timeline, followUpCleanAt: clean })).toContain('no approval of')
-  })
-
-  it('reads the time of the approval label, not of another label', () => {
-    const timeline = [labelled, { event: 'labeled', created_at: '2026-11-06T12:00:00Z', label: { name: 'bug' } }]
-    expect(decide({ ...author, timeline, followUpCleanAt: clean })).toBeNull()
-  })
-
-  it('refuses a clean follow-up when the timeline shows no label event', () => {
-    expect(decide({ ...author, timeline: [], followUpCleanAt: clean })).toContain('no approval of')
-  })
-
-  it.each(['read', 'triage', ''])('refuses a clean follow-up on a pull request by an author with role "%s"', (role) => {
-    expect(decide({ roles: { author: role }, reviews: [], followUpCleanAt: clean })).toContain('no approval of')
-  })
-
-  it('refuses a clean follow-up on a pull request by a deleted account', () => {
-    expect(decide({ ...author, pull: { ...pull, user: null }, followUpCleanAt: clean })).toContain('no approval of')
-  })
-
-  it('still merges a read-only author on an approval from the review bot', () => {
-    expect(decide({ roles: { author: 'read' }, followUpCleanAt: null })).toBeNull()
-  })
-
-  it('refuses a fork with a forged clean comment', () => {
-    const fork = { ...pull, head: { ...pull.head, repo: { full_name: 'someone/repo' } } }
-    const forged = `<!-- coderabbit-follow-up -->\n<!-- checked ${head} clean -->\nNo issues found.`
-    const asAuthor = cleanFollowUpAt([{ user: { login: 'author' }, body: forged, updated_at: afterLabel }], head)
-    const asWorkflow = cleanFollowUpAt([{ user: { login: 'github-actions[bot]' }, body: forged, updated_at: afterLabel }], head)
-    expect(asAuthor).toBeNull()
-    expect(decide({ ...author, pull: fork, followUpCleanAt: asAuthor })).toContain('not in owner/repo')
-    expect(decide({ ...author, pull: fork, followUpCleanAt: asWorkflow })).toContain('not in owner/repo')
-  })
-
-  it('refuses a clean follow-up while a change request on the head stands', () => {
-    expect(decide({ ...author, reviews: [review({ state: 'CHANGES_REQUESTED' })], followUpCleanAt: clean })).toContain('changes are requested')
   })
 })
 

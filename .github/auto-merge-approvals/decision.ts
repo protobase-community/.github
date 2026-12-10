@@ -4,7 +4,6 @@ import type { ChecksState } from './checks'
 export const approvalLabel = 'auto-merge-approvals'
 export const holdLabel = 'do-not-merge'
 const reviewBot = 'coderabbitai[bot]'
-const writeRoles = new Set(['admin', 'maintain', 'write'])
 
 export type PullRequest = {
   number: number
@@ -22,18 +21,12 @@ export type PullRequest = {
 export type PullFile = { filename: string; previous_filename?: string }
 // Listed oldest first, as GitHub lists them. user is null for a deleted account.
 export type Review = { user: { login: string } | null; state: string; commit_id: string; submitted_at: string }
-export type TimelineEvent = { event: string; created_at?: string; label?: { name: string } }
 
 export type Decision = {
   repository: string
   pull: PullRequest
-  timeline: TimelineEvent[]
   reviews: Review[]
   files: PullFile[]
-  // The author's login, with the role_name of GitHub's collaborator permission API.
-  roles: Record<string, string>
-  // When the follow-up check last found the head clean (follow-up.ts), or null.
-  followUpCleanAt: number | null
   checks: ChecksState
   // Whether the review bot's own check on the head finished (reviewBotFinished).
   reviewBotFinished: boolean
@@ -60,13 +53,6 @@ function workflowChangeRefusal(pull: PullRequest, files: PullFile[]) {
   return paths.some((path) => path.startsWith(workflowFolder)) ? workflowRefusal : null
 }
 
-// When the label was last added, so taking it off and adding it again asks the follow-up check for a new verdict. GitHub
-// lists no event when the label's history is gone, and then the follow-up check's verdict does not count.
-function labelledAt(timeline: TimelineEvent[]) {
-  const added = timeline.filter((item) => item.event === 'labeled' && item.label?.name === approvalLabel)
-  return added.length === 0 ? null : Math.max(...added.map((item) => Date.parse(item.created_at ?? '')))
-}
-
 const onHead = (reviews: Review[], head: string) => reviews.filter((review) => review.commit_id === head)
 
 // Each reviewer's last verdict on the head. A comment leaves it standing, as it does on GitHub, and dismissing a review
@@ -91,18 +77,10 @@ const approvers = (reviews: Review[], head: string) =>
 export const botApprovedHead = (reviews: Review[], head: string) =>
   onHead(reviews, head).some((review) => review.user?.login === reviewBot && review.state === 'APPROVED')
 
-// The follow-up check's clean verdict of the head stands in for an approval only on a pull request from a branch of
-// this repository by an author with write access, as the author writes everything the check reads. pullRefusal already
-// turns away forks; the check itself skips the others, and a comment that says it ran anyway does not count.
-function followUpCounts(pull: PullRequest, repository: string, roles: Record<string, string>) {
-  return pull.head.repo?.full_name === repository && writeRoles.has(roles[pull.user?.login ?? ''] ?? '')
-}
-
 // Why the pull request may not merge as it is now, or null when its head may. An approval of the head counts from any
 // account and whenever it came, as the label is the opt-in, only accounts with triage access can add it, and the head is
-// what was approved. The follow-up check's verdict must come after the label. Timestamps have whole seconds, and one in
-// the same second as the label does not count, as it cannot be shown to have come after it.
-export function refusal({ repository, pull, timeline, reviews, files, roles, followUpCleanAt, checks, reviewBotFinished }: Decision) {
+// what was approved.
+export function refusal({ repository, pull, reviews, files, checks, reviewBotFinished }: Decision) {
   const refused = pullRefusal(pull, repository) ?? workflowChangeRefusal(pull, files)
   if (refused) return refused
 
@@ -115,10 +93,7 @@ export function refusal({ repository, pull, timeline, reviews, files, roles, fol
   // its check on the head finished. An approval after its own change request on the head counts: it takes back that
   // change request, and only organization members can talk to the bot.
   const reviewed = approved.some((login) => login !== reviewBot || reviewBotFinished)
-  const labelled = labelledAt(timeline)
-  const followedUp =
-    followUpCleanAt !== null && labelled !== null && followUpCleanAt > labelled && followUpCounts(pull, repository, roles)
-  if (!reviewed && !followedUp) {
+  if (!reviewed) {
     return `no approval of ${head.slice(0, 7)} counts: it has none, or only one from ${reviewBot} with its check on it unfinished`
   }
 

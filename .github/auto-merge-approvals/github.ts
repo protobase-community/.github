@@ -1,10 +1,11 @@
 // The GitHub REST calls the auto-merge makes, with the workflow's token. Any answer not named here throws.
 import type { CheckRun, CommitStatus, WorkflowRun } from './checks'
-import type { PullFile, PullRequest, Review, TimelineEvent } from './decision'
-import type { IssueComment } from './follow-up'
+import type { PullFile, PullRequest, Review } from './decision'
 import type { CommitPull } from './target'
 
 const api = 'https://api.github.com'
+
+export type IssueComment = { body: string }
 
 // A GET GitHub answers with a server error is asked again, a fixed number of times after a fixed pause, as GitHub's
 // REST docs ask: the run of an approval of a green head is the last one that would merge it.
@@ -47,20 +48,11 @@ export function gitHub(token: string, repository: string) {
     pullRequest: (number: number) =>
       read<PullRequest & { merged: boolean; mergeable_state: string }>(`${repo}/pulls/${number}`),
     commitPulls: (sha: string) => read<CommitPull[]>(`${repo}/commits/${sha}/pulls?per_page=100`),
-    timeline: (number: number) => all<TimelineEvent>(`${repo}/issues/${number}/timeline`),
     reviews: (number: number) => all<Review>(`${repo}/pulls/${number}/reviews`),
     files: (number: number) => all<PullFile>(`${repo}/pulls/${number}/files`),
     comments: (number: number) => all<IssueComment>(`${repo}/issues/${number}/comments`),
     async comment(number: number, body: string) {
       await request(`${repo}/issues/${number}/comments`, { method: 'POST', body: JSON.stringify({ body }) })
-    },
-
-    // The login's role, or empty for an account the API does not know, such as an app.
-    async role(login: string) {
-      const response = await send(`${repo}/collaborators/${encodeURIComponent(login)}/permission`)
-      if (response.status === 404) return ''
-      if (!response.ok) throw new Error(`GitHub answered ${response.status} for the role of ${login}`)
-      return ((await response.json()) as { role_name: string }).role_name
     },
 
     workflowId: async (run: string) => (await read<WorkflowRun>(`${repo}/actions/runs/${run}`)).workflow_id,
