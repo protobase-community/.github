@@ -70,3 +70,24 @@ describe('a server error', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('dismissReview', () => {
+  it('dismisses the review with the message', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    await gitHub('token', 'owner/repo').dismissReview(7, 42, 'why')
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://api.github.com/repos/owner/repo/pulls/7/reviews/42/dismissals')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body as string)).toEqual({ message: 'why', event: 'DISMISS' })
+  })
+})
+
+describe('permission', () => {
+  it("reads the account's access to the repository", async () => {
+    const fetch = vi.fn(async (_url: string) => Response.json({ permission: 'write', role_name: 'maintain' }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(gitHub('token', 'owner/repo').permission('coderabbitai[bot]')).resolves.toBe('write')
+    expect(fetch.mock.calls[0]![0]).toBe('https://api.github.com/repos/owner/repo/collaborators/coderabbitai%5Bbot%5D/permission')
+  })
+})

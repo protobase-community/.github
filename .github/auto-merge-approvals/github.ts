@@ -1,6 +1,7 @@
 // The GitHub REST calls the auto-merge makes, with the workflow's token. Any answer not named here throws.
 import type { CheckRun, CommitStatus, WorkflowRun } from './checks'
-import type { PullFile, PullRequest, Review } from './decision'
+import type { PullFile, PullRequest } from './decision'
+import type { ReviewWithId } from './rereview'
 import type { CommitPull } from './target'
 
 const api = 'https://api.github.com'
@@ -48,7 +49,13 @@ export function gitHub(token: string, repository: string) {
     pullRequest: (number: number) =>
       read<PullRequest & { merged: boolean; mergeable_state: string }>(`${repo}/pulls/${number}`),
     commitPulls: (sha: string) => read<CommitPull[]>(`${repo}/commits/${sha}/pulls?per_page=100`),
-    reviews: (number: number) => all<Review>(`${repo}/pulls/${number}/reviews`),
+    reviews: (number: number) => all<ReviewWithId>(`${repo}/pulls/${number}/reviews`),
+    async dismissReview(number: number, id: number, message: string) {
+      await request(`${repo}/pulls/${number}/reviews/${id}/dismissals`, { method: 'PUT', body: JSON.stringify({ message, event: 'DISMISS' }) })
+    },
+    // The account's access to the repository: admin, write (also for maintain), read or none.
+    permission: async (login: string) =>
+      (await read<{ permission: string }>(`${repo}/collaborators/${encodeURIComponent(login)}/permission`)).permission,
     files: (number: number) => all<PullFile>(`${repo}/pulls/${number}/files`),
     comments: (number: number) => all<IssueComment>(`${repo}/issues/${number}/comments`),
     async comment(number: number, body: string) {

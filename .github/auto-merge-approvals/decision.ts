@@ -3,7 +3,7 @@ import type { ChecksState } from './checks'
 
 export const approvalLabel = 'auto-merge-approvals'
 export const holdLabel = 'do-not-merge'
-const reviewBot = 'coderabbitai[bot]'
+export const reviewBot = 'coderabbitai[bot]'
 
 export type PullRequest = {
   number: number
