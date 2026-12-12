@@ -34,7 +34,7 @@
 # `@coderabbitai full review` on a pull request, from an account with write access, dismisses CodeRabbit's change
 # requests from before it, as CodeRabbit leaves an earlier one standing after a later review finds only minor issues. Its
 # next review then requests changes again for any finding that still blocks (.github/auto-merge-approvals/rereview.ts).
-# It dismisses no other reviewer's review, and the caller's permissions above cover it.
+# It dismisses no other reviewer's review, and its job keeps only pull-requests: write of the permissions above.
 name: auto-merge-approvals
 
 on:
@@ -78,6 +78,9 @@ jobs:
     concurrency:
       group: auto-merge-approvals-dismiss-${{ github.repository }}-${{ github.event.issue.number }}
       queue: max
+    # Reading the author's access takes only the metadata permission every token holds.
+    permissions:
+      pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
