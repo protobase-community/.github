@@ -20,7 +20,9 @@ Protobase itself, rather than in one of the apps, belongs in [Protobase's issues
 4. Check it with `bun run typecheck`, `bun run test` and `bun run build`, as CI does.
 5. Open a pull request that says what changed and why.
 
-Keep each pull request to one change. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org),
+Keep each pull request to one goal: everything in it serves a single purpose a reviewer can state in one sentence.
+The code, tests, docs and migrations that goal needs belong together, even across several commits.
+Unrelated changes go in their own pull request. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org),
 such as `feat: filter the orders by status` or `fix: the seed's invoice totals`.
 
 A repository's own CONTRIBUTING.md, where it has one, adds to this file.
