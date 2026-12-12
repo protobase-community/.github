@@ -15,6 +15,8 @@
 #     check_suite:
 #       types: [completed]
 #     status:
+#     issue_comment:
+#       types: [created]
 #   permissions:
 #     actions: write
 #     checks: read
@@ -27,6 +29,12 @@
 #
 # It merges with the caller's GITHUB_TOKEN. A pull request that changes a workflow never merges itself, as such a change
 # could turn off the checks the merge waits on: it is left to a maintainer, which it says once on the pull request.
+#
+# The issue_comment trigger opts in to a second job. A comment of exactly `@coderabbitai review` or
+# `@coderabbitai full review` on a pull request, from an account with write access, dismisses CodeRabbit's change
+# requests from before it, as CodeRabbit leaves an earlier one standing after a later review finds only minor issues. Its
+# next review then requests changes again for any finding that still blocks (.github/auto-merge-approvals/rereview.ts).
+# It dismisses no other reviewer's review, and its job keeps only pull-requests: write of the permissions above.
 name: auto-merge-approvals
 
 on:
@@ -61,3 +69,22 @@ jobs:
           token: ${{ github.token }}
           default-branch: ${{ github.event.repository.default_branch }}
           dispatch-after-merge: ${{ inputs.dispatch-after-merge }}
+
+  dismiss:
+    # Any comment on a pull request that names the bot starts it; the action checks the exact command and the author.
+    if: >-
+      github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+      contains(github.event.comment.body, '@coderabbitai')
+    concurrency:
+      group: auto-merge-approvals-dismiss-${{ github.repository }}-${{ github.event.issue.number }}
+      queue: max
+    # Reading the author's access takes only the metadata permission every token holds.
+    permissions:
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: protobase-community/.github/.github/auto-merge-approvals@main # zizmor: ignore[unpinned-uses] main is the reviewed version
+        with:
+          token: ${{ github.token }}
+          default-branch: ${{ github.event.repository.default_branch }}
